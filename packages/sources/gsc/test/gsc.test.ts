@@ -188,6 +188,77 @@ describe('gsc', () => {
   });
 });
 
+describe('gsc user OAuth', () => {
+  const oauth = { clientId: 'client-id', clientSecret: 'client-s3cr3t', refreshToken: 'refresh-t0ken' };
+
+  /** Answers token requests with `token()` and everything else with an empty property list. */
+  function mock(token: (n: number) => Response) {
+    const exchanges: URLSearchParams[] = [];
+    const bearers: string[] = [];
+    const fetchMock = (async (url: string, init?: RequestInit) => {
+      if (url.includes('oauth2')) {
+        expect(url).toBe('https://oauth2.googleapis.com/token');
+        expect(init?.method).toBe('POST');
+        exchanges.push(new URLSearchParams(String(init?.body)));
+        return token(exchanges.length);
+      }
+      bearers.push((init?.headers as Record<string, string>).authorization!);
+      return new Response(JSON.stringify({ siteEntry: [] }));
+    }) as typeof fetch;
+    return { exchanges, bearers, fetchMock };
+  }
+  const ok = (n: number, expiresIn = 3600) => new Response(JSON.stringify({ access_token: `tok${n}`, expires_in: expiresIn }));
+
+  it('exchanges the refresh token for a read-only access token', async () => {
+    clearGscTokenCache();
+    const m = mock((n) => ok(n));
+    await createGscClient({ oauth, fetch: m.fetchMock }).listProperties();
+    expect(Object.fromEntries(m.exchanges[0]!)).toEqual({
+      grant_type: 'refresh_token',
+      client_id: 'client-id',
+      client_secret: 'client-s3cr3t',
+      refresh_token: 'refresh-t0ken',
+      scope: 'https://www.googleapis.com/auth/webmasters.readonly',
+    });
+    expect(m.bearers).toEqual(['Bearer tok1']);
+  });
+
+  it('reuses a cached access token, also across clients, and refreshes one about to expire', async () => {
+    clearGscTokenCache();
+    const m = mock((n) => ok(n, n === 1 ? 30 : 3600));
+    const gsc = createGscClient({ oauth, fetch: m.fetchMock });
+    await gsc.listProperties();
+    await gsc.listProperties(); // tok1 has 30 seconds left: refreshed
+    await gsc.listProperties();
+    await createGscClient({ oauth, fetch: m.fetchMock }).listProperties();
+    expect(m.bearers).toEqual(['Bearer tok1', 'Bearer tok2', 'Bearer tok2', 'Bearer tok2']);
+    // A new refresh token does not get the old one's access token.
+    await createGscClient({ oauth: { ...oauth, refreshToken: 'other' }, fetch: m.fetchMock }).listProperties();
+    expect(m.exchanges).toHaveLength(3);
+  });
+
+  it('reports a revoked refresh token without leaking credentials', async () => {
+    clearGscTokenCache();
+    const m = mock(
+      () =>
+        new Response(JSON.stringify({ error: 'invalid_grant', error_description: 'Token has been expired or revoked.' }), { status: 400 }),
+    );
+    const err = await createGscClient({ oauth, fetch: m.fetchMock })
+      .listProperties()
+      .catch((e: Error) => e);
+    expect(String(err)).toContain('invalid_grant: Token has been expired or revoked.');
+    expect(String(err)).not.toMatch(/client-s3cr3t|refresh-t0ken/);
+    expect(m.bearers).toEqual([]);
+  });
+
+  it('never submits sitemaps', async () => {
+    const m = mock((n) => ok(n));
+    const gsc = createGscClient({ oauth, fetch: m.fetchMock });
+    await expect(gsc.submitSitemap('sc-domain:acme.com', 'https://acme.com/sitemap.xml')).rejects.toThrow(/read-only/);
+    expect(m.exchanges).toHaveLength(0);
+  });
+});
+
 describe('sitemaps', () => {
   it('parses url sets, sitemap indexes and plain-text sitemaps', () => {
     const urlset = `<?xml version="1.0" encoding="UTF-8"?>

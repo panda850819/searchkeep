@@ -50,6 +50,7 @@ import {
   isIsoDate,
   listSitemaps,
   listSites,
+  gscOAuth,
   loadConfig,
   overview,
   parseAiCitationsCsv,
@@ -114,12 +115,11 @@ function browserFor(env: Pick<Env, 'BROWSER'>): BrowserFetch | null {
 
 export function buildClients(config: SearchkeepConfig, browser: BrowserFetch | null = null): SourceClients {
   const clients: SourceClients = {};
-  if (config.gsc.clientEmail && config.gsc.privateKey) {
-    clients.gsc = createGscClient({
-      clientEmail: config.gsc.clientEmail,
-      privateKey: config.gsc.privateKey,
-      allowWrites: config.enableWrites,
-    });
+  const oauth = gscOAuth(config);
+  if (oauth || (config.gsc.clientEmail && config.gsc.privateKey)) {
+    clients.gsc = createGscClient(
+      oauth ? { oauth } : { clientEmail: config.gsc.clientEmail!, privateKey: config.gsc.privateKey!, allowWrites: config.enableWrites },
+    );
     // The site's own sitemaps, for the index coverage snapshot.
     clients.sitemaps = createSitemapReader();
   }

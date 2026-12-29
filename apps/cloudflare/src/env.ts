@@ -11,6 +11,10 @@ export interface Env {
   SITES?: string;
   GSC_CLIENT_EMAIL?: string;
   GSC_PRIVATE_KEY?: string;
+  /** Search Console as a Google user, read-only; all three together, used instead of the service account. */
+  GSC_OAUTH_CLIENT_ID?: string;
+  GSC_OAUTH_CLIENT_SECRET?: string;
+  GSC_OAUTH_REFRESH_TOKEN?: string;
   BING_API_KEY?: string;
   BRAND_REGEX?: string;
   ENABLE_WRITES?: string;
