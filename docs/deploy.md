@@ -94,6 +94,9 @@ are never shown, which is expected.
 | `SITES`                   | no       | 11          | JSON array describing your sites; optional, sites can be added in the dashboard instead                                                                                          |
 | `GSC_CLIENT_EMAIL`        | for GSC  | 12          | `client_email` from the service account key JSON                                                                                                                                 |
 | `GSC_PRIVATE_KEY`         | for GSC  | 12          | `private_key` from the service account key JSON (real line breaks or literal `\n`)                                                                                               |
+| `GSC_OAUTH_CLIENT_ID`     | optional | 12d         | OAuth client ID, to read Search Console as a Google user instead of a service account (all three `GSC_OAUTH_*` together)                                                         |
+| `GSC_OAUTH_CLIENT_SECRET` | optional | 12d         | Its client secret                                                                                                                                                                |
+| `GSC_OAUTH_REFRESH_TOKEN` | optional | 12d         | Refresh token of the Google user, with only the `webmasters.readonly` scope                                                                                                      |
 | `BING_API_KEY`            | for Bing | 13          | Bing Webmaster Tools API key (treat it as a password)                                                                                                                            |
 | `BRAND_REGEX`             | optional | 14          | Default brand regex, matched case-insensitively, for example `acme\|acme\s?corp`                                                                                                 |
 | `ENABLE_WRITES`           | optional | 14          | `true` to enable `submit_sitemap` (GSC **Full** permission) and `reply_review` (a reply key or Play permission)                                                                  |
@@ -719,6 +722,25 @@ Then delete the local key file, or move it to a password manager: `rm ~/searchke
 **Verify:** in Search Console, **Users and permissions** lists the service account email with
 **Restricted** permission, and `wrangler secret list` shows both secret names. After step 15,
 `setup_status` reports that the service account can read each GSC property.
+
+### 12d. Alternative: a Google user's OAuth grant
+
+Use this instead of 12a–12c when a service account cannot be added to the property. It is read-only:
+`submit_sitemap` needs the service account. When all three secrets are set they win over
+`GSC_CLIENT_EMAIL` and `GSC_PRIVATE_KEY`; an incomplete set is ignored. Google Play never uses them.
+
+1. In a Google Cloud project with the **Google Search Console API** enabled, configure **Google Auth
+   Platform** (user type **External**) with only the scope
+   `https://www.googleapis.com/auth/webmasters.readonly`. Publish the app: while it is in **Testing**,
+   refresh tokens expire after 7 days.
+2. Create an OAuth client of type **Web application** whose redirect URI is a loopback address, for
+   example `http://127.0.0.1:18473/callback`.
+3. **[Human]** Authorize it as a user who can read each property, with `access_type=offline` and
+   `prompt=consent`, and exchange the returned code for a refresh token.
+4. Set the secrets `GSC_OAUTH_CLIENT_ID`, `GSC_OAUTH_CLIENT_SECRET` and `GSC_OAUTH_REFRESH_TOKEN`.
+
+**Verify:** after step 15, `setup_status` reports that the Google account (OAuth) can read each GSC
+property. `invalid_grant` means that the grant expired or was revoked: repeat steps 3 and 4.
 
 ## 13. Bing Webmaster Tools API key
 

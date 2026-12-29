@@ -2145,6 +2145,41 @@ export function siteContract(name: string, makeStore: () => Promise<Store>): voi
         });
       });
 
+      it('accepts Search Console user OAuth instead of a service account in the setup checks', async () => {
+        const readiness = evaluateReadiness({
+          configured: true,
+          identityOk: true,
+          inspection: { appFound: true, managedOAuthEnabled: true, broadPolicyReasons: [] },
+        });
+        const gscChecks = async (env: Record<string, string>, level?: string) => {
+          const c = clients();
+          if (level) {
+            const list = c.gsc!.listProperties.bind(c.gsc);
+            c.gsc!.listProperties = async () => (await list()).map((p) => ({ ...p, permissionLevel: level }));
+          }
+          const { checks } = await setupStatus({ store, config: config(env), clients: c }, { readiness });
+          expect(JSON.stringify(checks)).not.toContain('s3cr3t');
+          return { credentials: checks.find((x) => x.id === 'config.gsc')!, probe: checks.find((x) => x.id === 'probe.gsc')! };
+        };
+        const partial = { GSC_OAUTH_CLIENT_ID: 'id', GSC_OAUTH_CLIENT_SECRET: 'client-s3cr3t' };
+        const oauth = { ...partial, GSC_OAUTH_REFRESH_TOKEN: 'refresh-s3cr3t' };
+
+        const user = await gscChecks(oauth);
+        expect(user.credentials).toMatchObject({ status: 'ok', detail: expect.stringContaining('user OAuth') });
+        expect(user.probe).toMatchObject({ status: 'ok', label: expect.stringContaining('OAuth') });
+
+        // Properties the user never verified are listed, but cannot be read.
+        const unverified = await gscChecks(oauth, 'siteUnverifiedUser');
+        expect(unverified.probe).toMatchObject({ status: 'error', detail: expect.stringContaining('Google account') });
+
+        const incomplete = await gscChecks(partial);
+        expect(incomplete.credentials).toMatchObject({ status: 'error', detail: expect.stringContaining('GSC_OAUTH_REFRESH_TOKEN') });
+
+        const fallback = await gscChecks({ ...partial, GSC_CLIENT_EMAIL: 'sa@x', GSC_PRIVATE_KEY: 'pk-s3cr3t' });
+        expect(fallback.credentials.status).toBe('ok');
+        expect(fallback.probe.label).toContain('Service account');
+      });
+
       it('runs the source probes at the same time and lists their checks in order', async () => {
         const cfg = config({
           GSC_CLIENT_EMAIL: 'sa@x.iam.gserviceaccount.com',

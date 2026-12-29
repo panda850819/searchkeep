@@ -19,6 +19,8 @@ export interface SearchkeepConfig {
   gsc: {
     clientEmail: string | null;
     privateKey: string | null;
+    /** Optional user OAuth, read-only (GSC_OAUTH_*). Used instead of the service account when complete: see `gscOAuth`. */
+    oauth: { clientId: string | null; clientSecret: string | null; refreshToken: string | null };
     /** Max query × page rows pulled per day. */
     rowsPerDay: number;
     /** Search types synced besides web search (GSC_SEARCH_TYPES). */
@@ -348,6 +350,11 @@ export function loadConfig(env: RawEnv): SearchkeepConfig {
     gsc: {
       clientEmail: str(env, 'GSC_CLIENT_EMAIL'),
       privateKey: normalizePem(str(env, 'GSC_PRIVATE_KEY')),
+      oauth: {
+        clientId: str(env, 'GSC_OAUTH_CLIENT_ID'),
+        clientSecret: str(env, 'GSC_OAUTH_CLIENT_SECRET'),
+        refreshToken: str(env, 'GSC_OAUTH_REFRESH_TOKEN'),
+      },
       rowsPerDay: int(env, 'GSC_ROWS_PER_DAY', 2500, 100, 100_000),
       searchTypes: searchTypes(str(env, 'GSC_SEARCH_TYPES') ?? (typeof env.GSC_SEARCH_TYPES === 'string' ? '' : null), errors),
       searchAppearance: str(env, 'GSC_SEARCH_APPEARANCE')?.toLowerCase() !== 'false',
@@ -393,6 +400,16 @@ export function loadConfig(env: RawEnv): SearchkeepConfig {
     },
     errors,
   };
+}
+
+/**
+ * The Search Console user OAuth credentials when all three secrets are set, else null. Precedence:
+ * a complete set wins over the service account; an incomplete one is ignored, so the service
+ * account keeps working while OAuth is being set up.
+ */
+export function gscOAuth(config: SearchkeepConfig): { clientId: string; clientSecret: string; refreshToken: string } | null {
+  const { clientId, clientSecret, refreshToken } = config.gsc.oauth;
+  return clientId && clientSecret && refreshToken ? { clientId, clientSecret, refreshToken } : null;
 }
 
 export function brandRegexFor(config: SearchkeepConfig, site: SiteConfig): string | null {

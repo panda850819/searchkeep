@@ -15,6 +15,7 @@ import {
   findSiteIcon,
   geoFunnel,
   isRateLimited,
+  gscOAuth,
   loadConfig,
   normalizeDomain,
   normalizePage,
@@ -149,6 +150,18 @@ describe('config', () => {
     expect(c.access.teamDomain).toBe('team.cloudflareaccess.com');
     expect(c.enableWrites).toBe(false);
     expect(loadConfig({ SITES: 'nope' }).errors[0]).toMatch(/JSON/);
+  });
+});
+
+describe('search console user OAuth', () => {
+  const oauth = { GSC_OAUTH_CLIENT_ID: 'id', GSC_OAUTH_CLIENT_SECRET: 's3cr3t', GSC_OAUTH_REFRESH_TOKEN: 'r3fresh' };
+  const serviceAccount = { GSC_CLIENT_EMAIL: 'sa@x', GSC_PRIVATE_KEY: 'k' };
+
+  it('is used only when all three secrets are set', () => {
+    expect(gscOAuth(loadConfig(oauth))).toEqual({ clientId: 'id', clientSecret: 's3cr3t', refreshToken: 'r3fresh' });
+    expect(gscOAuth(loadConfig(serviceAccount))).toBeNull();
+    for (const name of Object.keys(oauth)) expect(gscOAuth(loadConfig({ ...oauth, [name]: '' }))).toBeNull();
+    expect(loadConfig(oauth).errors).toEqual([]);
   });
 });
 

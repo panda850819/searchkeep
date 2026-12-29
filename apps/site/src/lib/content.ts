@@ -789,6 +789,18 @@ export const SECRETS: Secret[] = [
     description: 'The `private_key` field of the same key, including the BEGIN/END lines. Real line breaks and literal `\\n` both work.',
   },
   {
+    name: 'GSC_OAUTH_CLIENT_ID',
+    required: 'optional',
+    description:
+      'OAuth client ID, to read Search Console as a Google user instead of a service account. Read-only; used when all three `GSC_OAUTH_*` secrets are set.',
+  },
+  { name: 'GSC_OAUTH_CLIENT_SECRET', required: 'optional', description: 'Client secret of `GSC_OAUTH_CLIENT_ID`.' },
+  {
+    name: 'GSC_OAUTH_REFRESH_TOKEN',
+    required: 'optional',
+    description: 'Refresh token of the Google user, granted with only the `webmasters.readonly` scope.',
+  },
+  {
     name: 'BING_API_KEY',
     required: 'for Bing',
     description: 'Bing Webmaster Tools API key. It can also submit URLs and remove sites, so treat it like a password.',

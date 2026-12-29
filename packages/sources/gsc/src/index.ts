@@ -1,7 +1,8 @@
 /**
  * Google Search Console adapter. Authenticates as a service account with a
- * self-signed RS256 JWT (WebCrypto) exchanged for an access token. Also reads
- * the site's own sitemaps (plain GET) for the index coverage snapshot.
+ * self-signed RS256 JWT (WebCrypto) exchanged for an access token, or as a
+ * Google user with an OAuth refresh token (read-only). Also reads the site's
+ * own sitemaps (plain GET) for the index coverage snapshot.
  */
 import {
   API_TIMEOUT_MS,
@@ -24,13 +25,22 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const API = 'https://www.googleapis.com/webmasters/v3';
 const INSPECT_URL = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect';
 
-export interface GscClientOptions {
+export interface GscServiceAccountOptions {
   clientEmail: string;
   privateKey: string;
   /** Request the full scope (needed only for submitting sitemaps). */
   allowWrites?: boolean;
+  oauth?: undefined;
   fetch?: typeof fetch;
 }
+
+/** User OAuth is always read-only: it has no `allowWrites`. */
+export interface GscOAuthOptions {
+  oauth: { clientId: string; clientSecret: string; refreshToken: string };
+  fetch?: typeof fetch;
+}
+
+export type GscClientOptions = GscServiceAccountOptions | GscOAuthOptions;
 
 /** Access tokens are cached per isolate; they live one hour. */
 const tokenCache = new Map<string, { token: string; expiresAt: number }>();
@@ -82,30 +92,46 @@ export async function signServiceAccountJwt(
 
 export function createGscClient(opts: GscClientOptions): GscClient {
   const f = opts.fetch ?? fetch;
-  const scope = opts.allowWrites ? GSC_FULL_SCOPE : GSC_READONLY_SCOPE;
+  const allowWrites = !opts.oauth && Boolean(opts.allowWrites);
+  const scope = allowWrites ? GSC_FULL_SCOPE : GSC_READONLY_SCOPE;
+  const cacheKey = opts.oauth ? `oauth|${opts.oauth.clientId}|${opts.oauth.refreshToken}` : `${opts.clientEmail}|${scope}`;
 
   // Calls made at the same time (the setup probes) share one token exchange. Kept per client,
   // so per request: a Worker request must not wait on I/O that another request started.
   let exchanging: Promise<string> | undefined;
   async function token(): Promise<string> {
-    const key = `${opts.clientEmail}|${scope}`;
-    const cached = tokenCache.get(key);
+    const cached = tokenCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
-    exchanging ??= exchangeToken(key).finally(() => {
+    exchanging ??= exchangeToken().finally(() => {
       exchanging = undefined;
     });
     return exchanging;
   }
 
-  async function exchangeToken(key: string): Promise<string> {
+  async function grant(): Promise<Record<string, string>> {
+    if (opts.oauth) {
+      return {
+        grant_type: 'refresh_token',
+        client_id: opts.oauth.clientId,
+        client_secret: opts.oauth.clientSecret,
+        refresh_token: opts.oauth.refreshToken,
+        // Narrows the access token to read-only, whatever the user granted.
+        scope,
+      };
+    }
     const assertion = await signServiceAccountJwt(opts.clientEmail, opts.privateKey, scope);
+    return { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion };
+  }
+
+  async function exchangeToken(): Promise<string> {
+    const params = await grant();
     let res: Response;
     let text: string;
     try {
       res = await f(TOKEN_URL, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+        body: new URLSearchParams(params).toString(),
         signal: AbortSignal.timeout(API_TIMEOUT_MS),
       });
       text = await res.text();
@@ -123,7 +149,7 @@ export function createGscClient(opts: GscClientOptions): GscClient {
       throw new SourceError('gsc', res.status, `token exchange failed (${detail})`);
     }
     const j = JSON.parse(text) as { access_token: string; expires_in: number };
-    tokenCache.set(key, { token: j.access_token, expiresAt: Date.now() + j.expires_in * 1000 });
+    tokenCache.set(cacheKey, { token: j.access_token, expiresAt: Date.now() + j.expires_in * 1000 });
     return j.access_token;
   }
 
@@ -185,7 +211,8 @@ export function createGscClient(opts: GscClientOptions): GscClient {
     },
 
     async submitSitemap(property: string, sitemapUrl: string): Promise<void> {
-      if (!opts.allowWrites) throw new SourceError('gsc', 0, 'writes are disabled');
+      if (opts.oauth) throw new SourceError('gsc', 0, 'user OAuth is read-only; submitting sitemaps needs the service account');
+      if (!allowWrites) throw new SourceError('gsc', 0, 'writes are disabled');
       await call<unknown>(`${site(property)}/sitemaps/${encodeURIComponent(sitemapUrl)}`, { method: 'PUT', body: '' });
     },
 

@@ -26,6 +26,10 @@ Because users sync `main` at any time, the `Unreleased` section is always accura
 
 ### Added
 
+- Search Console can be read as a Google user instead of a service account, for properties that refuse
+  the service account's email: set `GSC_OAUTH_CLIENT_ID`, `GSC_OAUTH_CLIENT_SECRET` and
+  `GSC_OAUTH_REFRESH_TOKEN` (`docs/deploy.md` step 12d). Read-only, optional, and used only when all
+  three are set; existing deployments change nothing.
 - **Alerts** (opt-in): add a webhook in **Settings** → **Alerts**, or an
   [Echobell](https://echobell.one) channel to get them on your phone. Searchkeep then tells you when a
   sync keeps failing, it locks itself, a site's weekly clicks drop by 30% or more, or an app gets a

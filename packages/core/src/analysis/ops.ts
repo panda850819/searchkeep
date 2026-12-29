@@ -1,5 +1,5 @@
 import { listAlertChannels } from '../alerts.js';
-import { findSite, SearchkeepError, segmentsEnabled, webAnalyticsAccountId } from '../config.js';
+import { findSite, gscOAuth, SearchkeepError, segmentsEnabled, webAnalyticsAccountId } from '../config.js';
 import { safeMessage } from '../errors.js';
 import { SourceError } from '../http.js';
 
@@ -203,11 +203,21 @@ export async function setupStatus(ctx: OpsContext, p: { readiness: ReadinessRepo
   add({ id: 'config.cloudflare_token', label: 'CLOUDFLARE_API_TOKEN is set', status: config.cloudflare.apiToken ? 'ok' : 'error' });
   const anyGsc = config.sites.some((s) => s.gscProperty);
   const anyBing = config.sites.some((s) => s.bingSiteUrl);
+  const gscUser = gscOAuth(config) !== null;
+  const gscOAuthPartial = !gscUser && Object.values(config.gsc.oauth).some(Boolean);
   add({
     id: 'config.gsc',
-    label: 'Search Console credentials (GSC_CLIENT_EMAIL, GSC_PRIVATE_KEY)',
-    status: !anyGsc ? 'skipped' : config.gsc.clientEmail && config.gsc.privateKey ? 'ok' : 'error',
-    ...(!anyGsc ? { detail: 'No site has gscProperty.' } : {}),
+    label: 'Search Console credentials (GSC_CLIENT_EMAIL, GSC_PRIVATE_KEY; or GSC_OAUTH_*)',
+    status: !anyGsc ? 'skipped' : gscUser || (config.gsc.clientEmail && config.gsc.privateKey) ? 'ok' : 'error',
+    ...(!anyGsc
+      ? { detail: 'No site has gscProperty.' }
+      : gscUser
+        ? { detail: 'Using user OAuth (read-only).' }
+        : gscOAuthPartial
+          ? {
+              detail: 'User OAuth is not used until GSC_OAUTH_CLIENT_ID, GSC_OAUTH_CLIENT_SECRET and GSC_OAUTH_REFRESH_TOKEN are all set.',
+            }
+          : {}),
   });
   add({
     id: 'config.bing',
@@ -509,13 +519,16 @@ export async function setupStatus(ctx: OpsContext, p: { readiness: ReadinessRepo
       });
     }
     if (gsc && anyGsc) {
-      probe('probe.gsc', 'Service account can read each GSC property', async () => {
-        const props = await gsc.listProperties();
+      probe('probe.gsc', `${gscUser ? 'Google account (OAuth)' : 'Service account'} can read each GSC property`, async () => {
+        // A user's list also has properties they added but never verified; those cannot be read.
+        const props = (await gsc.listProperties()).filter((x) => x.permissionLevel !== 'siteUnverifiedUser');
         const missing = config.sites.filter((s) => s.gscProperty && !props.some((x) => x.siteUrl === s.gscProperty));
         if (missing.length)
           return [
             'error',
-            `Not visible to the service account: ${missing.map((s) => s.gscProperty).join(', ')}. Add ${config.gsc.clientEmail} as a Restricted user in Search Console.`,
+            gscUser
+              ? `Not readable by the Google account that granted OAuth access: ${missing.map((s) => s.gscProperty).join(', ')}. Give it access in Search Console, or authorize with an account that has it.`
+              : `Not visible to the service account: ${missing.map((s) => s.gscProperty).join(', ')}. Add ${config.gsc.clientEmail} as a Restricted user in Search Console.`,
           ];
         return 'ok';
       });
@@ -686,7 +699,9 @@ export async function discoverSources(ctx: OpsContext) {
   const accounts = await cloudflareAccounts(cloudflare, accountId);
   const cfReason = 'CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set.';
   const [gscProperties, bingSites, zones, webAnalytics] = await Promise.all([
-    discover(Boolean(gsc), 'Search Console credentials (GSC_CLIENT_EMAIL, GSC_PRIVATE_KEY) are not set.', () => gsc!.listProperties()),
+    discover(Boolean(gsc), 'Search Console credentials (GSC_CLIENT_EMAIL, GSC_PRIVATE_KEY; or GSC_OAUTH_*) are not set.', () =>
+      gsc!.listProperties(),
+    ),
     discover(Boolean(bing), 'BING_API_KEY is not set.', () => bing!.getUserSites()),
     discover(Boolean(cloudflare?.listZones && accounts.length), cfReason, () => perAccount(accounts, (id) => cloudflare!.listZones!(id))),
     discover(Boolean(cloudflare?.listWebAnalyticsSites && accounts.length), cfReason, () =>

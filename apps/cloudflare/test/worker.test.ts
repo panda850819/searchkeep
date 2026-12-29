@@ -1,8 +1,8 @@
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearJwksCache, READY_FLAG_KEY } from '@searchkeep/core';
+import { clearJwksCache, loadConfig, READY_FLAG_KEY } from '@searchkeep/core';
 import { D1Store } from '@searchkeep/store-d1';
-import worker, { scheduledSync, type Env } from '../src/index.js';
+import worker, { buildClients, scheduledSync, type Env } from '../src/index.js';
 import { resetAccessCaches } from '../src/auth/access.js';
 
 const TEAM = 'acme.cloudflareaccess.com';
@@ -559,5 +559,26 @@ describe('Browser Run transport', () => {
     await expect(browser.fetch('https://ssl.bing.com/', { method: 'POST', body: 'x' })).rejects.toThrow(/GET only/);
     expect(browser.used).toBe(false);
     await browser.close();
+  });
+});
+
+describe('search console client', () => {
+  const oauth = { GSC_OAUTH_CLIENT_ID: 'id', GSC_OAUTH_CLIENT_SECRET: 'secret', GSC_OAUTH_REFRESH_TOKEN: 'refresh' };
+  const serviceAccount = { GSC_CLIENT_EMAIL: 'sa@x', GSC_PRIVATE_KEY: 'k' };
+  const submit = (env: Record<string, string>) =>
+    buildClients(loadConfig(env)).gsc!.submitSitemap('sc-domain:acme.com', 'https://acme.com/sitemap.xml');
+
+  it('exists with user OAuth or a service account, and not with an incomplete OAuth set', () => {
+    for (const env of [oauth, serviceAccount]) {
+      const clients = buildClients(loadConfig(env));
+      expect(clients.gsc).toBeDefined();
+      expect(clients.sitemaps).toBeDefined();
+    }
+    expect(buildClients(loadConfig({ ...oauth, GSC_OAUTH_REFRESH_TOKEN: '' })).gsc).toBeUndefined();
+  });
+
+  it('prefers user OAuth, which stays read-only even with ENABLE_WRITES', async () => {
+    await expect(submit({ ...serviceAccount, ...oauth, ENABLE_WRITES: 'true' })).rejects.toThrow(/user OAuth is read-only/);
+    await expect(submit(serviceAccount)).rejects.toThrow(/writes are disabled/);
   });
 });
